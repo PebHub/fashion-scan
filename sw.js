@@ -1,7 +1,7 @@
 // Keeps FashionScan working offline. Change VERSION with every release, so phones fetch the new
 // files. Other apps can share this web address, so only FashionScan's own caches are touched.
 
-const VERSION = 'fashionscan-1'; // the same as APP_VERSION in js/config.js
+const VERSION = 'fashionscan-2'; // the same as APP_VERSION in js/config.js
 
 // The cut-out model, about 45 MB. In a cache of its own, so a new app version doesn't fetch it
 // again. Raise the number only when the files in vendor/magictouch/ change.
@@ -15,12 +15,19 @@ const SHELL = [
   'css/app.css',
   'js/app.js',
   'js/catalog.js',
+  'js/colors.js',
   'js/config.js',
+  'js/cut.js',
+  'js/local-only.js',
+  'js/mask.js',
   'js/pictures.js',
+  'js/segment-worker.js',
+  'js/segment.js',
   'js/store.js',
   'js/ui.js',
   'js/update.js',
   'js/screens/camera.js',
+  'js/screens/cutout.js',
   'js/screens/details.js',
   'js/screens/item.js',
   'js/screens/menu.js',
@@ -68,6 +75,7 @@ async function model(request) {
   const cached = await cache.match(request, { ignoreSearch: true });
   if (cached) return cached;
   const response = await fetch(request);
-  if (response.status === 200) await cache.put(request, response.clone());
+  // Without room for it, it still works now, but not offline.
+  if (response.status === 200) await cache.put(request, response.clone()).catch((e) => console.warn('Model not kept', e));
   return response;
 }

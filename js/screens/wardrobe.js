@@ -34,7 +34,7 @@ export function showWardrobe({ go, store }) {
   function tileOf(item) {
     if (!tiles.has(item.id)) {
       const tile = h('button', { class: 'tile', 'data-id': item.id, onclick: () => go('item', { id: item.id }) },
-        h('img', { alt: '' }), h('span', { class: 'tile-name' }, labelOf(TYPES, item.type)), h('span', { class: 'tile-brand' }, item.brand));
+        h('img', { alt: '', class: item.maskId ? 'cut' : null }), h('span', { class: 'tile-name' }, labelOf(TYPES, item.type)), h('span', { class: 'tile-brand' }, item.brand));
       tiles.set(item.id, tile);
       near.observe(tile);
     }

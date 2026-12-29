@@ -12,5 +12,10 @@ Plain HTML, CSS and JavaScript modules, no build step.
   (comes with Git) and `pip install websocket-client`.
 - `tests/unit.html` and `tests/e2e.html` can also be opened in any browser.
 
+- `python tests/run.py only=unit,e2e` runs some of them: files, unit, e2e, offline, model, screens.
+
+`vendor/magictouch/` holds MediaPipe (`@mediapipe/tasks-vision` 1.5.0) and its Interactive Segmenter
+model, both Apache 2.0. If these files change, raise the number of `MODELS` in `sw.js`.
+
 When releasing, raise the version in both `sw.js` and `js/config.js`, so installed copies fetch the
 new files. List new files in `sw.js`. The icons are drawn from `icons/icon.svg`.

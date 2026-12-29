@@ -8,6 +8,7 @@
   --muted: #5f6670;
   --line: #e2e5e9;
   --danger: #c62828;
+  --backdrop: #e6e8ea; /* behind cut-outs: neither black nor white clothes get lost on it */
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
   --left: env(safe-area-inset-left, 0px);
@@ -27,6 +28,7 @@
     --muted: #a2a9b1;
     --line: #2c3036;
     --danger: #ff6b6b;
+    --backdrop: #b9bdc2;
   }
 }
 
@@ -112,6 +114,8 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); 
 .tile { display: block; min-width: 0; padding: 0; border: none; border-radius: 10px; background: transparent; text-align: left; }
 .tile img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; margin-bottom: 4px; }
 .tile img:not([src]) { visibility: hidden; }
+.cut { background: var(--backdrop); }
+.tile img.cut { object-fit: contain; padding: 6px; }
 .tile span { display: block; min-height: 18px; font-size: 14px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-brand { color: var(--muted); }
 
@@ -120,6 +124,13 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); 
 .item-photo { max-height: 60vh; min-height: 120px; }
 .details-photo { max-height: 32vh; min-height: 80px; }
 .facts .color { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; }
+canvas.item-photo { padding: 12px; max-height: 60vh; }
+canvas.item-photo:not(.drawn) { visibility: hidden; }
+.details-photo.cut { padding: 8px; }
+.new-picture { text-align: center; margin-bottom: 18px; }
+.new-picture button { display: inline-flex; align-items: center; gap: 8px; }
+.new-picture .details-photo { margin-bottom: 10px; }
+.cut-note { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
 #item .facts dd { text-align: right; white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }
 
 /* --- Camera --- */
@@ -135,6 +146,13 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); 
 .shutter { width: 76px; height: 76px; padding: 0; background: #fff; background-clip: padding-box; border: 5px solid rgba(255, 255, 255, 0.45); }
 .shutter.flash { background: #bbb; background-clip: padding-box; }
 
+/* --- Adjusting a cut-out --- */
+.cut-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--backdrop); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cut-view { flex: none; }
+.cut-status { margin: 0 0 10px; min-height: 40px; font-size: 14px; line-height: 20px; color: var(--muted); text-align: center; }
+.cut-tools { justify-content: center; margin-bottom: 12px; }
+.cut-tools .chip { min-width: 110px; justify-content: center; }
+
 /* --- Menu --- */
 .facts { margin: 0; background: var(--surface); border-radius: 12px; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 16px; }
@@ -144,6 +162,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); 
 
 /* --- Over the screens --- */
 .modal { position: fixed; inset: 0; z-index: 30; }
+.modal.full { background: var(--bg); }
 .modal.sheet { background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-end; justify-content: center; }
 .sheet-box { background: var(--surface); width: 100%; max-width: 520px; max-height: 88%; border-radius: 16px 16px 0 0; padding: 12px 12px calc(var(--bottom) + 12px); display: flex; flex-direction: column; }
 .sheet-scroll { overflow-y: auto; min-height: 0; margin-bottom: 8px; padding: 4px; }

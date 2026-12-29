@@ -38,14 +38,16 @@ async function openCamera() {
   await until(() => $('.shutter') && !$('.shutter').disabled && $('video').videoWidth, 'the camera');
 }
 
-/** A picture file in one colour. */
-async function picture(color) {
+/** A picture file: a garment in one colour before a grey wall, or with [garment] false only that colour. */
+async function picture(color, garment = true) {
   const canvas = document.createElement('canvas');
   canvas.width = 600;
   canvas.height = 800;
   const context = canvas.getContext('2d');
-  context.fillStyle = color;
+  context.fillStyle = garment ? '#808080' : color;
   context.fillRect(0, 0, 600, 800);
+  context.fillStyle = color;
+  if (garment) context.fillRect(150, 200, 300, 400);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
   return new File([blob], `${color}.jpg`, { type: 'image/jpeg' });
 }
@@ -57,6 +59,27 @@ function choose(files) {
   input.files = list.files;
   input.dispatchEvent(new Event('change'));
 }
+
+/** Moves a finger over the photo in the editor; points are from 0 to 1. One point is a tap. */
+function finger(...points) {
+  const box = $('.cut-view').getBoundingClientRect();
+  const send = (type, [x, y]) => $('.cut-stage').dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 7, clientX: box.left + x * box.width, clientY: box.top + y * box.height,
+  }));
+  send('pointerdown', points[0]);
+  points.slice(1).forEach((p) => send('pointermove', p));
+  send('pointerup', points.at(-1));
+}
+
+/** Whether the editor shows a spot as left out: it is tinted red there. */
+function isOut(x, y) {
+  const view = $('.cut-view');
+  const [r, g] = view.getContext('2d').getImageData(Math.round(x * view.width), Math.round(y * view.height), 1, 1).data;
+  return r - g > 90 && r < 230; // the red shirt itself is brighter
+}
+
+const cutDone = () => until(() => button('Adjust cut-out')?.hidden === false && $('.details-photo').naturalWidth, 'the cut-out');
+const editorReady = () => until(() => $('#cutout') && !button('Done', '#cutout').disabled, 'the editor');
 
 await test('the wardrobe opens empty', async () => {
   await new Promise((resolve, reject) => {
@@ -88,7 +111,7 @@ await test('photos from the camera are described one by one', async () => {
   type('#add input', 'Acme');
   button('Save').click();
   await until(() => $('h1').textContent === 'New · 2 of 2', 'the second photo');
-  same(pressed(), [], 'an empty form:');
+  yes(!pressed().includes('Jacket') && !pressed().includes('Winter') && !$('#add input').value, 'an empty form');
   button('Skip').click();
   await until(() => $('#wardrobe'), 'the wardrobe');
   same(names(), ['Jacket']);
@@ -100,12 +123,15 @@ await test('photos are imported, and a file that is no picture is left out', asy
   choose([await picture('red'), new File(['x'], 'notes.jpg'), await picture('white')]);
   await until(() => $('#add'), 'the details');
   same([$('h1').textContent, asked.length], ['New · 1 of 2', 1], asked.join());
+  await cutDone();
+  yes($('.details-photo').classList.contains('cut'), 'it is cut out');
+  same(pressed(), ['Red'], 'the colour is suggested:');
   button('Shirt').click();
-  button('Red').click();
   button('Save').click();
   await until(() => $('h1').textContent === 'New · 2 of 2', 'the second photo');
+  await cutDone();
+  same(pressed(), ['White']);
   button('Shirt').click();
-  button('White').click();
   const save = button('Save');
   save.click();
   save.click(); // a double tap must not store it twice
@@ -133,12 +159,133 @@ await test('search and filters narrow the grid, and last while an item is open',
   yes(!$('.sheet'), 'the sheet is closed');
   same(names(), ['Shirt']);
   $('.tile').click();
-  await until(() => $('.item-photo')?.naturalWidth, 'the large photo');
+  await until(() => $('canvas.item-photo.drawn'), 'the large cut-out');
   labelled('Back').click();
   same(names(), ['Shirt']);
   labelled('Remove filter Shirt').click();
   labelled('Remove filter Red').click();
   same(names().length, 3);
+});
+
+await test('a cut-out is corrected by tapping, drawing and undoing', async () => {
+  $$('.tile')[1].click(); // the red shirt
+  labelled('More').click();
+  button('Adjust cut-out').click();
+  await editorReady();
+  yes(isOut(0.1, 0.1) && !isOut(0.5, 0.5), 'it starts with the stored cut-out');
+  yes(labelled('Undo').disabled, 'nothing to undo');
+
+  button('Keep').click();
+  finger([0.1, 0.12]); // a tap: the test model keeps a disc there
+  await until(() => !isOut(0.1, 0.12), 'the tapped part');
+  yes(isOut(0.9, 0.9), 'the rest is still out');
+  finger([0.1, 0.9], [0.5, 0.9], [0.9, 0.9]);
+  yes(!isOut(0.5, 0.9) && isOut(0.5, 0.97), 'exactly the line is kept');
+  labelled('Undo').click();
+  yes(isOut(0.5, 0.9) && !isOut(0.1, 0.12), 'only the line is undone');
+  labelled('Undo').click();
+  yes(isOut(0.1, 0.12) && labelled('Undo').disabled, 'the tap too');
+
+  finger([0.02, 0.02]);
+  await until(() => !button('Done', '#cutout').disabled, 'the answer');
+  labelled('Undo').click();
+  button('Erase').click();
+  finger([0.02, 0.98]); // nothing to erase there
+  await until(() => $('.cut-status').textContent.startsWith('Nothing more to erase'), 'the message');
+
+  // The lower half of the garment goes, so the picture becomes wider.
+  const old = $('canvas.item-photo');
+  for (let y = 0.52; y < 0.8; y += 0.03) finger([0.2, y], [0.5, y], [0.8, y]);
+  button('Done', '#cutout').click();
+  await until(() => $('canvas.item-photo.drawn') !== old && $('canvas.item-photo.drawn'), 'the changed item');
+  yes($('.item-photo').width > $('.item-photo').height, 'the new shape');
+  labelled('Back').click();
+  await until(() => $$('.tile img')[1].naturalWidth, 'the new small picture');
+  yes($$('.tile img')[1].naturalWidth > $$('.tile img')[1].naturalHeight, 'the grid has it too');
+});
+
+await test('the editor asks before it drops changes, and can go back to the whole photo', async () => {
+  $$('.tile')[1].click();
+  labelled('More').click();
+  button('Adjust cut-out').click();
+  await editorReady();
+
+  // Two fingers move apart: the photo grows and nothing is drawn.
+  const width = () => $('.cut-view').getBoundingClientRect().width;
+  const touch = (type, pointerId, x) => $('.cut-stage').dispatchEvent(new frame.contentWindow.PointerEvent(type, { bubbles: true, cancelable: true, pointerId, clientX: x, clientY: 300 }));
+  const before = width();
+  touch('pointerdown', 1, 150);
+  touch('pointermove', 1, 170);
+  touch('pointerdown', 2, 250);
+  touch('pointermove', 2, 330);
+  touch('pointerup', 1, 170);
+  touch('pointerup', 2, 330);
+  yes(Math.abs(width() / before - 2) < 0.05, `zoomed ${width() / before} times`);
+  yes(labelled('Undo').disabled && !isOut(0.5, 0.4), 'nothing was drawn');
+
+  button('Erase').click();
+  finger([0.3, 0.3], [0.7, 0.3]);
+  yes(isOut(0.5, 0.3) && !isOut(0.5, 0.36), 'drawing is finer when zoomed');
+  answer = false;
+  labelled('Close').click();
+  yes($('#cutout'), 'still open');
+  answer = true;
+  const close = [...frame.contentDocument.querySelectorAll('#cutout [aria-label="Close"]')][0];
+  close.click();
+  yes(!$('#cutout') && $('#item') && !$('#app').inert, 'closed');
+  labelled('More').click();
+  button('Adjust cut-out').click();
+  await editorReady();
+  button('Use whole photo', '#cutout').click();
+  await until(() => $('img.item-photo')?.naturalWidth === 600, 'the whole photo');
+  labelled('More').click();
+  yes(button('Cut out'), 'it can be cut out again');
+  button('Cancel').click();
+  labelled('Back').click();
+});
+
+await test('a photo without a garment is used whole, and colours chosen by hand stay', async () => {
+  await openCamera();
+  choose([await picture('green', false), await picture('blue')]);
+  await until(() => $('#add'), 'the details');
+  await cutDone();
+  yes($('.cut-note').textContent.startsWith('No garment was found') && !$('.details-photo').classList.contains('cut'), $('.cut-note').textContent);
+  same(pressed(), []);
+  button('Skip').click();
+  button('Yellow').click(); // before the cut-out is done, or after it
+  await cutDone();
+  yes(pressed().includes('Yellow'), pressed().join());
+  button('Adjust cut-out').click();
+  await editorReady();
+  const before = pressed().filter((p) => p !== 'Erase' && p !== 'Keep').join();
+  button('Done', '#cutout').click();
+  await until(() => !$('#cutout'), 'the details again');
+  same(pressed().join(), before, 'the form is as it was:');
+  labelled('Close').click();
+  await until(() => $('#wardrobe'), 'the wardrobe');
+});
+
+await test('when the cut-out fails, clothes can still be saved', async () => {
+  await open(); // so that no worker is running yet
+  frame.contentWindow.Worker = class {
+    postMessage() {
+      setTimeout(() => this.onerror({ message: 'No model', preventDefault() {} }), 20);
+    }
+    terminate() {}
+  };
+  await openCamera();
+  choose([await picture('blue')]);
+  await until(() => $('#add'), 'the details');
+  await until(() => $('.cut-note').textContent.includes('did not work'), 'the message');
+  yes(!$('.details-photo').classList.contains('cut'), 'the whole photo');
+  button('Shirt').click();
+  button('Save').click();
+  await until(() => $('#wardrobe'), 'the wardrobe');
+  $('.tile').click();
+  labelled('More').click();
+  button('Delete').click();
+  await until(() => $('#wardrobe'), 'the wardrobe again');
+  await open();
 });
 
 await test('an item can be edited', async () => {

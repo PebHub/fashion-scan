@@ -29,6 +29,8 @@ const ICONS = {
   light: '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
   filter: '<path d="M4 7h16M7 12h10M10 17h4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/>',
+  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 7.6L20 17M8.5 16.4L20 7"/>',
+  undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   update: '<path d="M20 12a8 8 0 01-14.3 4.9M4 12A8 8 0 0118.3 7.1M18 3v4.5h-4.5M6 21v-4.5h4.5"/>',
 };
@@ -55,13 +57,14 @@ export function swatch(color) {
 
 /**
  * Buttons to choose any of [choices], or with [single] one. [chosen] gives the chosen ids, in
- * the order of the choices; [onChange] gets them after each tap.
+ * the order of the choices; [onChange] gets them after each tap. [set] chooses others, unheard.
  */
 export function chips(label, choices, initial = [], { single = false, onChange = null } = {}) {
   const ids = new Set(initial);
   const chosen = () => choices.map((c) => c.id).filter((id) => ids.has(id));
+  const paint = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', ids.has(choices[i].id)));
   const changed = () => {
-    buttons.forEach((b, i) => b.setAttribute('aria-pressed', ids.has(choices[i].id)));
+    paint();
     onChange?.(chosen());
   };
   const tap = (id) => {
@@ -79,7 +82,12 @@ export function chips(label, choices, initial = [], { single = false, onChange =
     ids.clear();
     changed();
   };
-  return { element, chosen, clear };
+  const set = (wanted) => {
+    ids.clear();
+    wanted.forEach((id) => ids.add(id));
+    paint();
+  };
+  return { element, chosen, clear, set };
 }
 
 let leaveScreen = null;

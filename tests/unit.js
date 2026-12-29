@@ -1,7 +1,10 @@
 // Checks of the app's parts, run in a browser by tests/unit.html.
 
 import { COLORS, SEASONS, TYPES } from '../js/catalog.js';
+import { mainColors, nameOf } from '../js/colors.js';
 import { APP_VERSION } from '../js/config.js';
+import { drawCut, finishCut, openForCutting, readMask } from '../js/cut.js';
+import { applyMark, boundsOf, softEdge, tidy } from '../js/mask.js';
 import { makePictures, picturesOfFile } from '../js/pictures.js';
 import { IdbBackend, MemoryBackend, Store } from '../js/store.js';
 import { actionSheet, chips, formatSize, h, show } from '../js/ui.js';
@@ -190,6 +193,89 @@ await test('pictures: a photo turned by its camera is put upright', async () => 
 await test('pictures: other files are refused', () =>
   fails(picturesOfFile(new File(['hello'], 'x.jpg')), 'This file is not a picture that can be read'));
 
+// --- Masks and colours ---
+
+/** A mask from rows of digits: 0 nothing, 9 garment, others in between. */
+const drawn = (...rows) => Uint8ClampedArray.from(rows.join(''), (c) => (c === '9' ? 255 : c * 25));
+const rowsOf = (alpha, width) => [...alpha].map((a) => (a === 255 ? 9 : a / 25)).join('').match(new RegExp(`.{${width}}`, 'g'));
+
+await test('mask: uncertain edges become soft, the rest clear', () => {
+  same([...softEdge([0, 0.3, 0.5, 0.7, 1])], [0, 0, 128, 255, 255]);
+});
+
+await test('mask: loose bits go, a second shoe and the soft edge stay', () => {
+  const alpha = drawn('9930000000', '9920000990', '9910000990', '9900000990', '9900000000', '9900000030', '9900000390', '9900000000');
+  tidy(alpha, 10);
+  same(rowsOf(alpha, 10), ['9930000000', '9920000990', '9910000990', '9900000990', '9900000000', '9900000000', '9900000000', '9900000000']);
+  same([...tidy(new Uint8ClampedArray(6).fill(90), 3)], [0, 0, 0, 0, 0, 0], 'nothing certain at all:');
+});
+
+await test('mask: tiny holes are closed, real ones stay open', () => {
+  const alpha = new Uint8ClampedArray(100 * 100).fill(255);
+  alpha[50 * 100 + 50] = 0;
+  for (let y = 20; y < 30; y++) alpha.fill(0, y * 100 + 20, y * 100 + 30);
+  tidy(alpha, 100);
+  same([alpha[50 * 100 + 50], alpha[25 * 100 + 25]], [255, 0]);
+});
+
+await test('mask: the box around a garment', () => {
+  same(boundsOf(drawn('00000', '00990', '09000', '00000'), 5), { x: 1, y: 1, width: 3, height: 2 });
+  same(boundsOf(drawn('00', '00'), 2), null);
+});
+
+await test('mask: a mark changes only what it is about', () => {
+  const byHand = drawn('9900', '0009');
+  const before = drawn('9000', '0000');
+  same(rowsOf(applyMark(byHand, before, drawn('0090', '0000'), true, 4), 4), ['9990', '0009'], 'keep only adds:');
+  same(rowsOf(applyMark(byHand, before, drawn('0090', '0000'), false, 4), 4), ['0900', '0009'], 'erase only removes:');
+  same(applyMark(byHand, before, before, true, 4), null, 'no difference:');
+  const sure = drawn('9999999999');
+  same(rowsOf(applyMark(sure, sure, drawn('0369999997'), false, 10), 10), ['0369999997'.replace('7', '9')], 'erase leaves no faint spots elsewhere:');
+});
+
+await test('colours: every colour of the catalogue is recognised, also darker and lighter', () => {
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  for (const { id, hex } of COLORS) {
+    for (const light of [0.93, 1, 1.05]) same(nameOf(...rgb(hex).map((v) => Math.min(255, Math.round(v * light)))), id, `${id} × ${light}:`);
+  }
+});
+
+await test('colours: large parts count, small ones and the background do not', () => {
+  const paint = [[200, 38, 44], [47, 111, 196], [60, 138, 71], [250, 250, 250]]; // red, blue, green, white
+  const share = [0.5, 0.35, 0.05, 0.1];
+  const n = 40000;
+  const pixels = new Uint8ClampedArray(n * 4);
+  const alpha = new Uint8ClampedArray(n);
+  for (let i = 0; i < n; i++) {
+    let part = 0;
+    for (let sum = share[0]; i / n >= sum; sum += share[++part]);
+    pixels.set([...paint[part], 255], i * 4);
+    alpha[i] = part === 3 ? 0 : 255;
+  }
+  same(mainColors(pixels, alpha), ['red', 'blue']);
+  same(mainColors(pixels, alpha.fill(0)), []);
+});
+
+await test('cut-out: the mask survives storing, and the pictures are cut to the garment', async () => {
+  const { photo } = await makePictures(painted(1600, 1200)); // red on the left half
+  const opened = await openForCutting(photo);
+  const { width, height } = opened.canvas;
+  same([width, height], [1024, 768]);
+  const alpha = Uint8ClampedArray.from({ length: width * height }, (_, i) => (i % width >= 100 && i % width < 300 ? 255 : i % width === 300 ? 90 : 0));
+  const cut = await finishCut(opened, alpha);
+  same([cut.colors, cut.mask.type, cut.thumb.type], [['red'], 'image/png', 'image/png']);
+  const back = await readMask(cut.mask, width, height);
+  same(back.findIndex((a, i) => Math.abs(a - alpha[i]) > 1), -1, 'the mask is the same:');
+  const [w, h] = await sizeOf(cut.thumb);
+  yes(h === 480 && Math.abs(w - (480 * 234) / 768) < 3, `the small one is ${w} × ${h}`);
+  const target = document.createElement('canvas');
+  await drawCut(target, photo, cut.mask);
+  yes(target.height === 1200 && Math.abs(target.width - 366) < 4, `the large one is ${target.width} × ${target.height}`);
+  const at = (x) => [...target.getContext('2d').getImageData(x, 600, 1, 1).data];
+  yes(at(5)[3] === 0 && at(180)[3] === 255 && at(180)[0] > 180 && at(180)[1] < 80, `edge ${at(5)}, middle ${at(180)}`);
+  same(await finishCut(opened, new Uint8ClampedArray(width * height)), null, 'nothing kept:');
+});
+
 await test('ui: chips choose one or several', () => {
   const heard = [];
   const tap = (c, label) => [...c.element.querySelectorAll('button')].find((b) => b.textContent === label).click();
@@ -200,6 +286,8 @@ await test('ui: chips choose one or several', () => {
   same(one.chosen(), [], 'a second tap takes it back:');
   const many = chips('Colours', COLORS, ['blue'], { onChange: (ids) => heard.push(ids) });
   tap(many, 'Black');
+  many.set(['red', 'white']);
+  same(many.chosen(), ['white', 'red']);
   many.clear();
   same([heard, many.element.querySelectorAll('[aria-pressed="true"]').length], [[['black', 'blue'], []], 0]);
 });

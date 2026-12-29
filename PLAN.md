@@ -39,7 +39,8 @@ colour; tags; grid with filters and search; item page; outfits; export and impor
 
 1. **Wardrobe**: grid of cut-outs, filter chips (type, colour, season), search, Add button.
 2. **Add**: camera or several photos at once.
-3. **Cut-out**: result on a plain background; keep/erase brush, undo, "use whole photo".
+3. **Cut-out**: made while the details are filled in. An editor for corrections opens on request:
+   tap or draw to keep or erase, zoom, undo, "use whole photo".
 4. **Details**: type (one tap, required); colours (prefilled); season, brand, size, notes (optional).
 5. **Item**: large picture, details, the outfits it is in, edit, delete.
 6. **Outfits**: list, and an editor to place, scale and layer cut-outs.
@@ -56,7 +57,9 @@ js/catalog.js      types, colours, seasons
 js/update.js       offline copy and updates
 js/screens/        wardrobe, camera, cutout, details, item, outfits, menu
 js/store.js        records, filtering
-js/segment.js      cut-out; starts js/segment-worker.js
+js/segment.js      runs the model; starts js/segment-worker.js
+js/local-only.js   keeps the model's code from reporting to Google
+js/cut.js          cut-outs: finding, storing, drawing
 js/mask.js         largest shape, smoothing, brush (no dependencies)
 js/colors.js       main colours of a cut-out
 js/backup.js       export and import
@@ -110,7 +113,8 @@ The UUIDs and unchanging images above are there from phase 1 so that this needs 
    | Per correction mark | not possible | 0.5 s |
 
    It starts from a short mark in the middle of the photo, in a worker. The runtime and model are
-   about 45 MB. Corrections by marks are not proven yet: one photo stayed "fixable" after two marks.
+   about 45 MB. Corrections by marks often work only in part, so the editor
+   also has a brush that changes exactly what is drawn over.
 2. **pdfScan could delete FashionScan's offline files.** Its `sw.js` deleted every cache on the
    origin except its own current one. Two apps under `pebhub.github.io` share that origin in an
    ordinary browser. Fixed in pdfScan version 10, which deletes only `pdfscan-*` caches; FashionScan
@@ -127,15 +131,18 @@ The UUIDs and unchanging images above are there from phase 1 so that this needs 
    GitHub Pages uses https; the local test server must too, as `tests/serve.py` does.
    Offline use and installing can only be tried on the real site: Safari refuses them with the
    test server's own certificate.
+7. **MediaPipe reports its use to Google** (`odml.pa.googleapis.com`, once a minute; according to
+   its notice performance and usage, not pictures). `js/local-only.js` blocks every request to
+   other websites in the worker, and `tests/run.py` checks it. The trial page did not block it.
 
 ## 6. Phases
 
 | Phase | Work | Done when |
 |---|---|---|
 | **0. Cut-out trial** (done) | One throwaway page trying both models on about 20 real garment photos | One is chosen from quality, seconds per photo and memory on your iPhone, and its licence is confirmed |
-| **1. Shell** (built; still to do: repository, hosting, trying it on the phone) | Repository, hosting, UI helpers, store, service worker, test server | Installs on the phone, opens offline, store tests pass |
-| **2. Catalogue** (built; still to do: trying it on the phone) | Camera, import, details, grid, filters, item page; whole photos only | You can catalogue and find real clothes |
-| **3. Cut-out and colour** | Chosen model in a worker, mask clean-up, brush, colour suggestion | Most trial photos need no correction; the rest can be fixed by hand |
+| **1. Shell** (done) | Repository, hosting, UI helpers, store, service worker, test server | Installs on the phone, opens offline, store tests pass |
+| **2. Catalogue** (done) | Camera, import, details, grid, filters, item page; whole photos only | You can catalogue and find real clothes |
+| **3. Cut-out and colour** (built; still to do: trying it on the phone) | Chosen model in a worker, mask clean-up, brush, colour suggestion | Most trial photos need no correction; the rest can be fixed by hand |
 | **4. Outfits and backup** | Outfit editor, export, import | An export restores everything on an empty device |
 | **5. Dropbox** | Section 4 | pdfScan's sync scenarios, plus edits on two devices, pass |
 | **6. Type suggestion (optional)** | Try a FashionCLIP-style model; quantised image models are about 60–95 MB | Worth it only if it beats one tap on a type |

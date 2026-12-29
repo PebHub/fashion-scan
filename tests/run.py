@@ -1,4 +1,4 @@
-"""Runs all tests in Edge or Chrome: python tests/run.py [folder for screenshots]
+"""Runs all tests in Edge or Chrome: python tests/run.py [folder for screenshots] [only=e2e,screens]
 
 Needs the websocket-client package. Checks the files, the parts (unit.html), the whole app
 (e2e.html), and updating and offline use with a server that really goes away.
@@ -22,7 +22,8 @@ import websocket
 
 from serve import ROOT, Handler, HttpServer, HttpsServer, certificate
 
-SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+ONLY = next((a[5:].split(",") for a in sys.argv[1:] if a.startswith("only=")), None)
+SHOTS = next((Path(a) for a in sys.argv[1:] if not a.startswith("only=")), None)
 BROWSERS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -100,7 +101,7 @@ class Browser:
             message = json.loads(self.socket.recv())
             if message.get("method") == "Runtime.exceptionThrown":
                 self.errors.append(json.dumps(message["params"]["exceptionDetails"])[:500])
-            if message.get("method") == "Log.entryAdded" and message["params"]["entry"]["level"] == "error":
+            if message.get("method") == "Log.entryAdded" and message["params"]["entry"]["level"] == "error" and not message["params"]["entry"]["text"].startswith("INFO:"):
                 entry = message["params"]["entry"]
                 self.errors.append(f"{entry['text']} {entry.get('url', '')}")
             if message.get("id") == self.last:
@@ -147,6 +148,8 @@ def serve(cls, *extra):
 
 def files():
     """Offline use needs every file of the app in sw.js, and each of them must exist."""
+    fits = (ROOT / "js/segment-worker.js").read_text(encoding="utf-8")
+    check("import './local-only.js';" == re.findall(r"^import .*$", fits, re.M)[0], "local-only.js must be imported first")
     listed = set(re.findall(r"^  '([^']+)',$", (ROOT / "sw.js").read_text(encoding="utf-8"), re.M)) - {"./"}
     there = {p.relative_to(ROOT).as_posix() for folder in ("js", "css") for p in (ROOT / folder).rglob("*.*")}
     there |= {"index.html", "manifest.webmanifest"} | {p.relative_to(ROOT).as_posix() for p in (ROOT / "icons").glob("*.png")}
@@ -154,8 +157,13 @@ def files():
     return "sw.js lists all files"
 
 
+class WithoutModel(Quiet):
+    """The screens are tested with a quick stand-in for the model; model() tests the real one."""
+    replaced = {"/js/segment-worker.js": (ROOT / "tests/fake-segment-worker.js").read_text(encoding="utf-8")}
+
+
 def page(name):
-    server = serve(HttpServer, Quiet)
+    server = serve(HttpServer, WithoutModel)
     with Browser() as browser:
         browser.open(f"http://127.0.0.1:{server.server_port}/tests/{name}.html")
         browser.wait(lambda: browser.js("!!window.results"), f"{name}.html")
@@ -167,6 +175,7 @@ def page(name):
 SAMPLE = """(async () => {
   const { Store, IdbBackend } = await import('/js/store.js');
   const { makePictures } = await import('/js/pictures.js');
+  const { cutOut } = await import('/js/cut.js');
   const store = await Store.open(await IdbBackend.open('fashionscan-test'));
   const all = [['shirt', 'white', '#fafafa', 'Arket'], ['trousers', 'navy', '#1d2a4d', ''], ['knitwear', 'green', '#3c8a47', 'A very long brand name'],
     ['shoes', 'black', '#1b1b1d', 'Camper'], ['dress', 'red', '#c8262c', ''], ['jacket', 'beige', '#d8c4a0', 'Acme']];
@@ -175,20 +184,119 @@ SAMPLE = """(async () => {
     canvas.width = 600;
     canvas.height = i % 2 ? 600 : 800;
     const context = canvas.getContext('2d');
-    context.fillStyle = '#cfcac2';
+    context.fillStyle = '#8b9298';
     context.fillRect(0, 0, 600, 800);
     context.fillStyle = paint;
     context.fillRect(130, 100, 340, canvas.height - 200);
     const fields = { type, colors: [color, 'grey'], seasons: ['autumn', 'winter'], brand, size: 'M', notes: 'Hand wash. From the market.' };
-    await store.addItem(fields, await makePictures(canvas), i);
+    const pictures = await makePictures(canvas);
+    await store.addItem(fields, i === 1 ? pictures : { ...pictures, ...(await cutOut(pictures.photo)) }, i); // one stays whole
   }
   store.backend.db.close();
 })()"""
 
 
+IMPORT = """(async () => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 600, height: 800 });
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#8b9298';
+  context.fillRect(0, 0, 600, 800);
+  context.fillStyle = '#74459b';
+  context.fillRect(130, 100, 340, 600);
+  const list = new DataTransfer();
+  list.items.add(new File([await new Promise((r) => canvas.toBlob(r))], 'a.png', { type: 'image/png' }));
+  const input = document.querySelector('#camera input[type=file]');
+  input.files = list.files;
+  input.dispatchEvent(new Event('change'));
+})()"""
+
+# A blue T-shirt before a patterned wall. [part] is how well a mask fits it: 1 is perfect.
+SHIRT = """(async () => {
+  const { cutOut, readMask } = await import('/js/cut.js');
+  const draw = (context, wall) => {
+    if (wall) for (let i = 0; i < 768; i += 32) {
+      context.fillStyle = i % 64 ? '#d9cfc0' : '#cbbfae';
+      context.fillRect(i, 0, 32, 1024);
+    }
+    const shade = context.createLinearGradient(150, 0, 620, 0);
+    shade.addColorStop(0, '#24589f');
+    shade.addColorStop(1, '#3a7cd6');
+    context.fillStyle = shade;
+    context.fill(new Path2D('M300 220 Q384 290 468 220 L560 250 L680 420 L590 480 L545 420 L545 800 L223 800 L223 420 L178 480 L88 420 L208 250 Z'));
+  };
+  const make = (wall) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 768, height: 1024 });
+    draw(canvas.getContext('2d'), wall);
+    return canvas;
+  };
+  const photo = await new Promise((r) => make(true).toBlob(r, 'image/jpeg', 0.9));
+  const truth = make(false).getContext('2d').getImageData(0, 0, 768, 1024).data;
+  const cut = await cutOut(photo);
+  if (!cut) return { part: 0, colors: [] };
+  const mask = await readMask(cut.mask, 768, 1024);
+  let [both, either] = [0, 0];
+  mask.forEach((m, i) => {
+    const [a, b] = [m > 127, truth[i * 4 + 3] > 127];
+    both += a && b;
+    either += a || b;
+  });
+  return { part: both / either, colors: cut.colors };
+})()"""
+
+
+def model():
+    """The real model: finds a garment, tells nobody, and works without a server."""
+    guard = (ROOT / "js/local-only.js").read_text(encoding="utf-8")
+
+    class Site(Quiet):
+        asked = []
+        # MediaPipe reports once a minute. Here it does so every second, and tries are noted.
+        replaced = {"/js/local-only.js": guard + """
+const every = self.setInterval.bind(self);
+self.setInterval = (work, ms, ...more) => every(work, Math.min(ms, 1000), ...more);
+const guarded = self.fetch;
+self.fetch = (request, options) => {
+  const answer = guarded(request, options);
+  answer.catch(() => realFetch('/blocked'));
+  return answer;
+};
+"""}
+
+        def do_GET(self):
+            if self.path == "/blocked" and not self.gone:
+                self.asked.append(self.path)
+                self.send_response(204)
+                return self.end_headers()
+            return super().do_GET()
+
+    server = serve(HttpsServer, Site, *certificate("127.0.0.1"))
+    with Browser() as browser:
+        shown = lambda: browser.js("!!document.querySelector('#wardrobe')")
+        browser.socket.settimeout(100)
+        browser.open(f"https://127.0.0.1:{server.server_port}/?test")
+        browser.wait(lambda: shown() and browser.js("!!navigator.serviceWorker.controller"), "the app")
+        started = time.time()
+        first = browser.js(SHIRT)
+        took = time.time() - started
+        check(first["part"] > 0.93 and first["colors"] == ["blue"], f"the cut-out is wrong: {first}")
+        browser.wait(lambda: "/blocked" in Site.asked, "the blocked report to Google")
+        check(not browser.errors, "\n".join(browser.errors))
+        files = [p for p in Site.asked if p.startswith("/vendor/")]
+        check(len(files) == len(set(files)) == 4, f"each file of the model is fetched once: {files}")
+        Site.gone = True
+        server.shutdown()
+        server.server_close()
+        browser.js("window.before = true")
+        browser.command("Page.reload")
+        browser.wait(lambda: not browser.js("window.before") and shown(), "the app without a server")
+        again = browser.js(SHIRT)
+        check(again["part"] > 0.93, f"the cut-out is wrong offline: {again}")
+    return f"fits {first['part']:.1%} after {took:.0f} s, offline {again['part']:.1%}; reports to Google are blocked"
+
+
 def screens():
     """Pictures of the screens, light and dark, and none of them wider than the phone."""
-    server = serve(HttpServer, Quiet)
+    server = serve(HttpServer, WithoutModel)
     with Browser() as browser:
         def tap(selector):
             browser.js(f"document.querySelector('{selector}').click()")
@@ -216,7 +324,11 @@ def screens():
             ready("filters", "!!document.querySelector('.sheet')")
             press("Show 6 items")
             tap(".tile")
-            ready("item", "document.querySelector('.item-photo')?.naturalWidth > 0")
+            ready("item", "!!document.querySelector('canvas.item-photo.drawn')")
+            tap("[aria-label=More]")
+            press("Adjust cut-out")
+            ready("cutout", "document.querySelector('#cutout .primary')?.disabled === false")
+            tap("#cutout [aria-label=Close]")
             tap("[aria-label=More]")
             press("Edit")
             ready("edit", "document.querySelector('.details-photo')?.naturalWidth > 0")
@@ -224,6 +336,11 @@ def screens():
             tap("[aria-label=Back]")
             press("Add clothes")
             ready("camera", "document.querySelector('video')?.videoWidth > 0")
+            tap("[aria-label=Close]")
+            press("Add clothes")
+            browser.js(IMPORT)
+            ready("add", "[...document.querySelectorAll('#add button')].some((b) => b.textContent === 'Adjust cut-out' && !b.hidden) && document.querySelector('.details-photo').naturalWidth > 0")
+            browser.js("window.confirm = () => true")
             tap("[aria-label=Close]")
             tap("[aria-label=Menu]")
             ready("menu", "document.querySelector('.facts')?.textContent.includes('…') === false")
@@ -276,10 +393,10 @@ def offline():
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     certificate("127.0.0.1")
-    tasks = {"files": files, "unit": partial(page, "unit"), "e2e": partial(page, "e2e"), "offline": offline, "screens": screens}
+    tasks = {"files": files, "unit": partial(page, "unit"), "e2e": partial(page, "e2e"), "offline": offline, "model": model, "screens": screens}
     failed = False
     with ThreadPoolExecutor(3) as pool:
-        for name, future in [(name, pool.submit(task)) for name, task in tasks.items()]:
+        for name, future in [(name, pool.submit(task)) for name, task in tasks.items() if not ONLY or name in ONLY]:
             try:
                 print(f"== {name}: passed\n{future.result()}")
             except Exception as e:

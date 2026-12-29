@@ -1,19 +1,24 @@
 // Turning photos into the pictures the wardrobe keeps.
 
 const PHOTO_SIDE = 1600;
-const THUMB_SIDE = 480;
+export const THUMB_SIDE = 480;
 
-function canvasToJpeg(canvas, quality) {
+export function canvasOf(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+export function canvasToBlob(canvas, type, quality) {
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be made'))), 'image/jpeg', quality));
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be made'))), type, quality));
 }
 
 /** A copy of [source] whose longer side is at most [side]. */
-function scaled(source, side) {
+export function scaled(source, side) {
   const scale = Math.min(1, side / Math.max(source.width, source.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(source.width * scale));
-  canvas.height = Math.max(1, Math.round(source.height * scale));
+  const canvas = canvasOf(Math.max(1, Math.round(source.width * scale)), Math.max(1, Math.round(source.height * scale)));
   const context = canvas.getContext('2d');
   context.imageSmoothingQuality = 'high';
   context.fillStyle = '#fff'; // JPEG has no transparency, which would turn black
@@ -33,21 +38,25 @@ export async function makePictures(source) {
   const large = scaled(source, PHOTO_SIDE);
   const small = scaled(large, THUMB_SIDE);
   try {
-    return { photo: await canvasToJpeg(large, 0.88), thumb: await canvasToJpeg(small, 0.82) };
+    return { photo: await canvasToBlob(large, 'image/jpeg', 0.88), thumb: await canvasToBlob(small, 'image/jpeg', 0.82) };
   } finally {
     release(large);
     release(small);
   }
 }
 
-/** The same from an image file, the right way up. */
-export async function picturesOfFile(file) {
-  let bitmap;
+/** An image file or stored picture as a bitmap, the right way up. Close it after use. */
+export async function openPicture(file) {
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    return await createImageBitmap(file, { imageOrientation: 'from-image' });
   } catch {
     throw new Error('This file is not a picture that can be read');
   }
+}
+
+/** The same as [makePictures], from an image file or stored picture. */
+export async function picturesOfFile(file) {
+  const bitmap = await openPicture(file);
   try {
     return await makePictures(bitmap);
   } finally {
