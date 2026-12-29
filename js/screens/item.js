@@ -6,7 +6,7 @@ import { Shown, picturesOfFile, release } from '../pictures.js';
 import { actionSheet, h, iconButton, problem, show, swatch, toast, topBar } from '../ui.js';
 import { adjustCut } from './cutout.js';
 
-export function showItem({ go, store }, { id }) {
+export function showItem({ go, store, deletesInDropbox }, { id }) {
   const item = store.items.get(id);
   const shown = new Shown();
   const name = labelOf(TYPES, item.type);
@@ -55,7 +55,7 @@ export function showItem({ go, store }, { id }) {
   async function remove() {
     const inOutfits = outfits.length === 1 ? 'one outfit' : `${outfits.length} outfits`;
     const also = outfits.length ? ` It is also taken out of ${inOutfits}.` : '';
-    if (!confirm(`Delete this item and its photo?${also}`)) return;
+    if (!confirm(`Delete this item and its photo?${also}${deletesInDropbox()}`)) return;
     try {
       await store.deleteItem(id);
       go('wardrobe');

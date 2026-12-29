@@ -30,11 +30,11 @@ function place(img, { x, y, scale }) {
   Object.assign(img.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${scale * 100}%` });
 }
 
-export function showOutfits({ go, store }) {
+export function showOutfits({ go, store, notice }) {
   const shown = new Shown();
   const outfits = [...store.outfits.values()].sort((a, b) => b.created - a.created);
   const tile = (outfit) => h('button', { class: 'tile', onclick: () => go('outfit', { id: outfit.id }) },
-    h('span', { class: 'board' }, byLayer(outfit.parts).map((part) => {
+    h('span', { class: 'board' }, byLayer(outfit.parts.filter((p) => store.items.has(p.itemId))).map((part) => {
       const img = h('img', { alt: '' });
       place(img, part);
       shown.put(img, store.thumb(part.itemId));
@@ -43,7 +43,7 @@ export function showOutfits({ go, store }) {
     h('span', { class: 'tile-name' }, outfitName(outfit)));
   const none = store.items.size ? 'Put clothes from your wardrobe together and keep the combination.' : 'Add some clothes first, then put them together here.';
   show(h('div', { class: 'screen', id: 'outfits' },
-    mainBar('outfits', go),
+    mainBar('outfits', go), notice(),
     h('main', { class: 'content' }, outfits.length
       ? h('div', { class: 'grid outfit-grid' }, outfits.map(tile))
       : h('div', { class: 'empty' }, icon('hanger'), h('h2', {}, 'No outfits yet'), h('p', {}, none))),
@@ -102,7 +102,7 @@ function touchMap(img) {
 }
 
 /** Puts an outfit together: a new one, or the one with [id]. */
-export function showOutfit({ go, store }, { id = null }) {
+export function showOutfit({ go, store, deletesInDropbox }, { id = null }) {
   const outfit = id && store.outfits.get(id);
   const shown = new Shown();
   let parts = []; // {itemId, x, y, scale, img, touches}, the last on top
@@ -193,7 +193,7 @@ export function showOutfit({ go, store }, { id = null }) {
   }
 
   async function remove() {
-    if (!confirm('Delete this outfit? Your clothes stay.')) return;
+    if (!confirm(`Delete this outfit? Your clothes stay.${deletesInDropbox()}`)) return;
     try {
       await store.deleteOutfit(id);
       go('outfits');
@@ -266,7 +266,7 @@ export function showOutfit({ go, store }, { id = null }) {
       h('div', { class: 'footer-buttons' }, add, save))),
   () => shown.leave());
   if (outfit) {
-    parts = byLayer(outfit.parts).map(put);
+    parts = byLayer(outfit.parts.filter((p) => store.items.has(p.itemId))).map(put);
     board.append(...parts.map((p) => p.img));
   }
   select(null);

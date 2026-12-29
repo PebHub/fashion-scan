@@ -2,6 +2,7 @@
 // and delete them. It uses a database of its own, and needs a browser with a (fake) camera.
 
 import { APP_VERSION } from '../js/config.js';
+import { FakeDropbox } from './fake-dropbox.js';
 import { report, same, test, until, yes } from './check.js';
 
 const frame = document.getElementById('app');
@@ -82,7 +83,7 @@ const cutDone = () => until(() => button('Adjust cut-out')?.hidden === false && 
 const editorReady = () => until(() => $('#cutout') && !button('Done', '#cutout').disabled, 'the editor');
 
 await test('the wardrobe opens empty', async () => {
-  localStorage.removeItem('fashionscan-test.backup');
+  Object.keys(localStorage).filter((k) => k.startsWith('fashionscan-test.')).forEach((k) => localStorage.removeItem(k));
   await new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase('fashionscan-test');
     request.onsuccess = resolve;
@@ -432,6 +433,53 @@ await test('a backup is saved, and brings deleted things back', async () => {
   button('Clothes').click();
 });
 
+await test('Dropbox: the wardrobe goes up, changes come down, and deleting reaches it', async () => {
+  labelled('Menu').click();
+  same($('#dropbox').textContent, 'Not connected');
+  yes(button('Connect Dropbox'), 'it is offered');
+  // As if the user had signed in.
+  const set = (what, value) => localStorage.setItem(`fashionscan-test.dropbox.${what}`, JSON.stringify(value));
+  set('token', { access: 'good', expires: Date.now() + 1e8, refresh: 'R' });
+  set('connected', true);
+  const box = new FakeDropbox();
+  await open();
+  frame.contentWindow.fetch = box.fetch;
+  labelled('Menu').click();
+  button('Sync now').click();
+  await until(() => $('#dropbox').textContent.startsWith('Synced'), 'the first sync');
+  same([box.list('items').length, box.list('outfits').length], [2, 1]);
+
+  // Another device changes a shirt; this one hears of it with the next run and shows it.
+  const [path] = box.list('items');
+  const item = await box.json(path);
+  await box.put(path, JSON.stringify({ ...item, type: 'dress', modified: Date.now() + 1000 }));
+  labelled('Back').click();
+  frame.contentWindow.dispatchEvent(new Event('online'));
+  await until(() => names().includes('Dress'), 'the change on the screen');
+
+  answer = false;
+  asked = [];
+  $$('.tile').find((t) => t.textContent.includes('Dress')).click();
+  labelled('More').click();
+  button('Delete').click();
+  yes(asked[0].includes('also deleted in Dropbox'), asked[0]);
+  answer = true;
+  labelled('More').click();
+  button('Delete').click();
+  await until(() => box.list('items').length === 1 && !box.files.has(path), 'the deletion in Dropbox');
+
+  frame.contentWindow.fetch = async () => new Response('{}', { status: 401 });
+  localStorage.setItem('fashionscan-test.dropbox.token', 'null');
+  frame.contentWindow.dispatchEvent(new Event('online'));
+  await until(() => $('.notice')?.hidden === false, 'the notice');
+  $('.notice').click();
+  yes(button('Sign in to Dropbox') && $('#dropbox').textContent === 'Sign-in needed', 'it asks to sign in');
+  button('Disconnect Dropbox').click();
+  await until(() => button('Connect Dropbox'), 'disconnected');
+  labelled('Back').click();
+  same(names().length, 1, 'everything stays:');
+});
+
 await test('closing with photos asks first', async () => {
   await openCamera();
   $('.shutter').click();
@@ -458,7 +506,7 @@ await test('the menu shows counts and version, and nothing is wider than the scr
   labelled('Menu').click();
   same(`fashionscan-${$('#version').textContent}`, APP_VERSION);
   await until(() => !$('.facts').textContent.includes('…'), 'the storage figures');
-  yes(/Clothes2/.test($('.facts').textContent), $('.facts').textContent);
+  yes(/Clothes1/.test($('.facts').textContent), $('.facts').textContent);
   labelled('Back').click();
   const root = frame.contentDocument.documentElement;
   yes(root.scrollWidth <= root.clientWidth && $('.content').scrollWidth <= $('.content').clientWidth, 'no sideways scrolling');

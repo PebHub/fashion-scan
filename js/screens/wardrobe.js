@@ -17,7 +17,7 @@ const GROUPS = [
 const query = { search: '', types: [], colors: [], seasons: [] };
 let scroll = 0;
 
-export function showWardrobe({ go, store }) {
+export function showWardrobe({ go, store, notice }) {
   const empty = store.items.size === 0;
   if (empty) Object.assign(query, { search: '', types: [], colors: [], seasons: [] });
   const shown = new Shown();
@@ -93,7 +93,7 @@ export function showWardrobe({ go, store }) {
   }
 
   show(h('div', { class: 'screen', id: 'wardrobe' },
-    mainBar('wardrobe', go),
+    mainBar('wardrobe', go), notice(),
     isIos && !isInstalled() ? h('p', { class: 'install-hint' }, 'To install: tap Share, then “Add to Home Screen”.') : null,
     empty ? null : h('div', { class: 'search-bar' }, search, iconButton('filter', 'Filters', openFilters)),
     empty

@@ -408,7 +408,7 @@ def offline():
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     certificate("127.0.0.1")
-    tasks = {"files": files, "unit": partial(page, "unit"), "e2e": partial(page, "e2e"), "offline": offline, "model": model, "screens": screens}
+    tasks = {"files": files, "unit": partial(page, "unit"), "sync": partial(page, "sync"), "e2e": partial(page, "e2e"), "offline": offline, "model": model, "screens": screens}
     failed = False
     with ThreadPoolExecutor(3) as pool:
         for name, future in [(name, pool.submit(task)) for name, task in tasks.items() if not ONLY or name in ONLY]:

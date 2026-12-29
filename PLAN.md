@@ -95,12 +95,17 @@ pdfScan's sync relies on two things that do not hold here: only `.pdf` files cou
 never change on a device. Tags and outfits do change. Therefore:
 
 - One file per record: `items/<id>.json`, `outfits/<id>.json`, `images/<id>.jpg|png`.
-- Images keep pdfScan's rules unchanged, since they never change.
+- Images are only added and removed, never changed. A mask that was replaced is removed.
 - JSON uploads name the `rev` they are based on. If Dropbox has a newer one, merge field by field
   against the last synced version; if both changed the same field, the newer `modified` wins.
 - Upload images before the record that uses them, so other devices never see a broken item.
-- Keep the mass-deletion brake, cursor and trash.
-- Register a separate Dropbox app with its own key and folder. Use `fashionscan.*` storage keys.
+- Deleted on one device, changed on another: the change wins.
+- Keep the mass-deletion brake (more than 10 records, or 3 and more than a quarter), cursor and
+  trash. Only what the user deletes is deleted in Dropbox. Records that vanish in another way, for
+  example because the browser cleared its storage, are fetched again.
+- Interrupted runs go on where they stopped. Only one window syncs at a time.
+- A separate Dropbox app with its own key and folder; the key is in `js/config.js`.
+- Code: `js/dropbox.js` talks to Dropbox, `js/sync.js` has these rules, `js/syncing.js` decides when.
 
 The UUIDs and unchanging images above are there from phase 1 so that this needs no migration.
 
@@ -147,8 +152,8 @@ The UUIDs and unchanging images above are there from phase 1 so that this needs 
 | **1. Shell** (done) | Repository, hosting, UI helpers, store, service worker, test server | Installs on the phone, opens offline, store tests pass |
 | **2. Catalogue** (done) | Camera, import, details, grid, filters, item page; whole photos only | You can catalogue and find real clothes |
 | **3. Cut-out and colour** (done) | Chosen model in a worker, mask clean-up, brush, colour suggestion | Most trial photos need no correction; the rest can be fixed by hand |
-| **4. Outfits and backup** (built; still to do: trying it on the phone) | Outfit editor, export, import | An export restores everything on an empty device |
-| **5. Dropbox** | Section 4 | pdfScan's sync scenarios, plus edits on two devices, pass |
+| **4. Outfits and backup** (done) | Outfit editor, export, import | An export restores everything on an empty device |
+| **5. Dropbox** (built; still to do: register the Dropbox app, trying it on two devices) | Section 4 | pdfScan's sync scenarios, plus edits on two devices, pass |
 | **6. Type suggestion (optional)** | Try a FashionCLIP-style model; quantised image models are about 60–95 MB | Worth it only if it beats one tap on a type |
 
 ## 7. Still to decide

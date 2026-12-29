@@ -7,6 +7,10 @@ const KEYS = { items: 'id', outfits: 'id', images: 'id', thumbs: 'itemId' };
 
 const newId = () => crypto.randomUUID();
 const text = (value) => String(value ?? '').trim();
+const isId = (value) => typeof value === 'string' && /^[0-9a-z-]{1,64}$/.test(value);
+
+const isPart = (p) => isId(p?.itemId) && [p.x, p.y, p.scale, p.layer].every(Number.isFinite);
+const tidyPart = ({ itemId, x, y, scale, layer }) => ({ itemId, x, y, scale, layer });
 
 /** The ids in [values] that are among [choices], each once, in the order of the choices. */
 const pick = (values, choices) => choices.map((c) => c.id).filter((id) => values.includes(id));
@@ -121,13 +125,14 @@ export class Store {
     this.items = new Map();
     this.outfits = new Map();
     this.queue = Promise.resolve();
-    this.onChange = null; // called after every change; sync will use it
+    this.onChange = null; // called after every change, but not for those that sync makes
+    this.index = null; // the SyncIndex, if sync is on; it is told what the user deletes
   }
 
   /** Runs changes one after another, so none works with outdated records. */
-  serial(work) {
+  serial(work, { quiet = false } = {}) {
     const result = this.queue.then(work).then((value) => {
-      this.onChange?.();
+      if (!quiet) this.onChange?.();
       return value;
     });
     this.queue = result.catch(() => {});
@@ -190,26 +195,43 @@ export class Store {
 
   /** Fails if [record], from a backup, is no item that can be kept. */
   checkItem(record) {
-    if (![record.id, record.photoId, record.maskId ?? 'none'].every((id) => typeof id === 'string' && id)) throw new Error('No item');
+    if (![record.id, record.photoId, record.maskId ?? 'none'].every(isId)) throw new Error('No item');
     if (![record.created, record.modified].every(Number.isFinite)) throw new Error('No dates');
     const { type, colors, seasons, brand, size, notes } = record;
     return { id: record.id, ...clean({ type, colors, seasons, brand, size, notes }), created: record.created, modified: record.modified, photoId: record.photoId, maskId: record.maskId ?? null };
   }
 
+  /** The same for an outfit. Its parts may be of garments that are not here yet. */
+  checkOutfit({ id, name, parts, created, modified }) {
+    if (!isId(id) || !Array.isArray(parts) || ![created, modified].every(Number.isFinite)) throw new Error('No outfit');
+    return { id, name: text(name), parts: parts.filter(isPart).map(tidyPart), created, modified };
+  }
+
   /** Stores an item from a backup under its own ids, in place of the one here. */
   restoreItem(record, { photo, mask, thumb }) {
-    return this.serial(async () => {
-      const item = this.checkItem(record);
-      const old = this.items.get(item.id);
-      const kept = [item.photoId, item.maskId];
-      await this.commit([
-        { store: 'images', put: { id: item.photoId, blob: photo } },
-        ...(item.maskId ? [{ store: 'images', put: { id: item.maskId, blob: mask } }] : []),
-        { store: 'thumbs', put: { itemId: item.id, blob: thumb } },
-        { store: 'items', put: item },
-        ...[old?.photoId, old?.maskId].filter((id) => id && !kept.includes(id)).map((id) => ({ store: 'images', remove: id })),
-      ]);
-    });
+    return this.serial(() => this.replaceItem(this.checkItem(record), { photo, mask, thumb }));
+  }
+
+  /** Stores [item] and those of its pictures that are given; pictures it no longer has go. */
+  replaceItem(item, { photo, mask, thumb }) {
+    const old = this.items.get(item.id);
+    const kept = [item.photoId, item.maskId];
+    return this.commit([
+      ...(photo ? [{ store: 'images', put: { id: item.photoId, blob: photo } }] : []),
+      ...(mask ? [{ store: 'images', put: { id: item.maskId, blob: mask } }] : []),
+      ...(thumb ? [{ store: 'thumbs', put: { itemId: item.id, blob: thumb } }] : []),
+      { store: 'items', put: item },
+      ...[old?.photoId, old?.maskId].filter((id) => id && !kept.includes(id)).map((id) => ({ store: 'images', remove: id })),
+    ]);
+  }
+
+  /** What removes [item] with its pictures. */
+  removal(item) {
+    return [
+      { store: 'items', remove: item.id },
+      { store: 'thumbs', remove: item.id },
+      ...[item.photoId, item.maskId].filter(Boolean).map((image) => ({ store: 'images', remove: image })),
+    ];
   }
 
   /** Deletes a garment with its pictures, and takes it out of its outfits. */
@@ -219,10 +241,9 @@ export class Store {
       await this.commit([
         ...this.outfitsWith(id).map((outfit) => (
           { store: 'outfits', put: { ...outfit, parts: outfit.parts.filter((p) => p.itemId !== id), modified: now } })),
-        { store: 'items', remove: id },
-        { store: 'thumbs', remove: id },
-        ...[item.photoId, item.maskId].filter(Boolean).map((image) => ({ store: 'images', remove: image })),
+        ...this.removal(item),
       ]);
+      this.index?.deleted(`items/${id}`, item);
     });
   }
 
@@ -252,15 +273,14 @@ export class Store {
 
   /** The parts, tidied, without those of garments that are not here. */
   cleanParts(parts) {
-    return parts.filter((p) => this.items.has(p.itemId) && [p.x, p.y, p.scale, p.layer].every(Number.isFinite))
-      .map(({ itemId, x, y, scale, layer }) => ({ itemId, x, y, scale, layer }));
+    return parts.filter((p) => isPart(p) && this.items.has(p.itemId)).map(tidyPart);
   }
 
   /** Stores an outfit from a backup under its own id, in place of the one here. */
-  restoreOutfit({ id, name, parts, created, modified }) {
+  restoreOutfit(record) {
     return this.serial(async () => {
-      if (typeof id !== 'string' || !id || !Array.isArray(parts) || ![created, modified].every(Number.isFinite)) throw new Error('No outfit');
-      await this.commit([{ store: 'outfits', put: { id, name: text(name), parts: this.cleanParts(parts), created, modified } }]);
+      const outfit = this.checkOutfit(record);
+      await this.commit([{ store: 'outfits', put: { ...outfit, parts: this.cleanParts(outfit.parts) } }]);
     });
   }
 
@@ -280,14 +300,49 @@ export class Store {
   }
 
   deleteOutfit(id) {
-    return this.serial(() => {
-      this.need('outfits', id);
-      return this.commit([{ store: 'outfits', remove: id }]);
+    return this.serial(async () => {
+      const outfit = this.need('outfits', id);
+      await this.commit([{ store: 'outfits', remove: id }]);
+      this.index?.deleted(`outfits/${id}`, outfit);
     });
   }
 
   outfitsWith(itemId) {
     return [...this.outfits.values()].filter((o) => o.parts.some((p) => p.itemId === itemId));
+  }
+
+  // --- For sync: a key is items/<id> or outfits/<id> ---
+
+  keys() {
+    return [...[...this.items.keys()].map((id) => `items/${id}`), ...[...this.outfits.keys()].map((id) => `outfits/${id}`)];
+  }
+
+  record(key) {
+    const [kind, id] = key.split('/');
+    return this[kind].get(id) ?? null;
+  }
+
+  check(kind, record) {
+    return kind === 'items' ? this.checkItem(record) : this.checkOutfit(record);
+  }
+
+  /** Stores a record from Dropbox. False, without storing it, if the one here is no longer [expected]. */
+  putSynced(kind, record, pictures, expected) {
+    return this.serial(async () => {
+      if (JSON.stringify(this[kind].get(record.id) ?? null) !== JSON.stringify(expected)) return false;
+      if (kind === 'items') await this.replaceItem(record, pictures);
+      else await this.commit([{ store: 'outfits', put: record }]);
+      return true;
+    }, { quiet: true });
+  }
+
+  /** Removes a record that was deleted in Dropbox, unless it is no longer [expected]. */
+  dropSynced(key, expected) {
+    return this.serial(async () => {
+      const record = this.record(key);
+      if (!record || JSON.stringify(record) !== JSON.stringify(expected)) return;
+      await this.commit(key.startsWith('items/') ? this.removal(record) : [{ store: 'outfits', remove: record.id }]);
+    }, { quiet: true });
   }
 
   // --- Pictures ---

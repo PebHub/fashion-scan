@@ -1,7 +1,7 @@
 // Keeps FashionScan working offline. Change VERSION with every release, so phones fetch the new
 // files. Other apps can share this web address, so only FashionScan's own caches are touched.
 
-const VERSION = 'fashionscan-3'; // the same as APP_VERSION in js/config.js
+const VERSION = 'fashionscan-4'; // the same as APP_VERSION in js/config.js
 
 // The cut-out model, about 45 MB. In a cache of its own, so a new app version doesn't fetch it
 // again. Raise the number only when the files in vendor/magictouch/ change.
@@ -19,12 +19,15 @@ const SHELL = [
   'js/colors.js',
   'js/config.js',
   'js/cut.js',
+  'js/dropbox.js',
   'js/local-only.js',
   'js/mask.js',
   'js/pictures.js',
   'js/segment-worker.js',
   'js/segment.js',
   'js/store.js',
+  'js/sync.js',
+  'js/syncing.js',
   'js/ui.js',
   'js/update.js',
   'js/zip.js',
