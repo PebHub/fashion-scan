@@ -82,6 +82,7 @@ const cutDone = () => until(() => button('Adjust cut-out')?.hidden === false && 
 const editorReady = () => until(() => $('#cutout') && !button('Done', '#cutout').disabled, 'the editor');
 
 await test('the wardrobe opens empty', async () => {
+  localStorage.removeItem('fashionscan-test.backup');
   await new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase('fashionscan-test');
     request.onsuccess = resolve;
@@ -311,6 +312,124 @@ await test('an item is deleted only after a yes', async () => {
   button('Delete').click();
   await until(() => $('#wardrobe'), 'the wardrobe');
   same(names(), ['Shirt', 'Shirt']);
+});
+
+/** Moves one finger over the outfit, or a second one with another [pointerId]. */
+function onBoard(type, [x, y], pointerId = 1) {
+  const box = $('.board-stage .board').getBoundingClientRect();
+  $('.board-stage').dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId, clientX: box.left + x * box.width, clientY: box.top + y * box.height,
+  }));
+}
+const boardParts = () => $$('#outfit .board img').map((i) => [parseFloat(i.style.left), parseFloat(i.style.top), parseFloat(i.style.width)].map(Math.round));
+
+await test('an outfit is put together, moved, resized and saved', async () => {
+  button('Outfits').click();
+  yes($('.empty').textContent.includes('No outfits yet'), 'none yet');
+  button('New outfit').click();
+  await until(() => $('#pick'), 'the choice');
+  $$('#pick .tile')[0].click();
+  $$('#pick .tile')[1].click();
+  button('Done · 2').click();
+  await until(() => $$('#outfit .board img').length === 2 && $$('#outfit .board img').every((i) => i.naturalWidth), 'both on the board');
+  same(boardParts(), [[42, 27, 58], [50, 32, 58]], 'the second a little aside:');
+  yes(labelled('Larger').disabled, 'nothing is selected');
+
+  onBoard('pointerdown', [0.5, 0.32]);
+  onBoard('pointermove', [0.6, 0.62]);
+  onBoard('pointerup', [0.6, 0.62]);
+  same(boardParts()[1], [60, 62, 58], 'moved:');
+  onBoard('pointerdown', [0.6, 0.62]);
+  onBoard('pointerdown', [0.8, 0.62], 2);
+  onBoard('pointermove', [0.7, 0.62], 2);
+  onBoard('pointerup', [0.6, 0.62]);
+  onBoard('pointerup', [0.7, 0.62], 2);
+  same(boardParts()[1], [55, 62, 29], 'two fingers make it smaller:');
+  labelled('To the back').click();
+  same(boardParts()[0], [55, 62, 29], 'now the lowest:');
+  onBoard('pointerdown', [0.02, 0.98]);
+  onBoard('pointerup', [0.02, 0.98]);
+  yes(labelled('Larger').disabled, 'a tap beside takes the selection away');
+
+  type('#outfit input', ' Office ');
+  button('Save').click();
+  await until(() => $('#outfits'), 'the list');
+  same(names(), ['Office']);
+});
+
+await test('an outfit survives a restart and leads to and from its clothes', async () => {
+  await open();
+  $('.tile').click();
+  button('Office').click();
+  same([$('#outfit input').value, boardParts()[0]], ['Office', [55, 62, 29]]);
+  labelled('Close').click(); // unchanged, so it doesn't ask
+  yes($('#outfits'), 'closed');
+  $('.tile').click();
+  onBoard('pointerdown', [0.55, 0.62]);
+  onBoard('pointerup', [0.55, 0.62]);
+  labelled('Take out').click();
+  same(boardParts().length, 1);
+  answer = false;
+  labelled('Close').click();
+  yes($('#outfit'), 'it asks');
+  answer = true;
+  labelled('Close').click();
+  same($$('.board img').length, 2, 'unchanged:');
+});
+
+let backup = null;
+await test('a backup is saved, and brings deleted things back', async () => {
+  const { navigator } = frame.contentWindow;
+  labelled('Menu').click();
+  yes(/Last backupNever/.test($('.facts').textContent), 'no backup yet');
+  button('Back up').click();
+  await until(() => button('Save backup'), 'the file');
+  navigator.canShare = () => true;
+  navigator.share = () => Promise.reject(new DOMException('', 'AbortError'));
+  button('Save backup').click();
+  await until(() => !button('Save backup').disabled, 'the button again');
+  yes($('#backup'), 'changing your mind saves nothing');
+  navigator.share = async ({ files }) => ([backup] = files);
+  button('Save backup').click();
+  await until(() => $('#menu'), 'the menu');
+  yes(!/Never/.test($('.facts').textContent) && /^fashionscan-.*\.zip$/.test(backup.name), backup.name);
+  delete navigator.canShare;
+  delete navigator.share;
+
+  labelled('Back').click();
+  $('.tile').click();
+  labelled('More').click();
+  button('Delete').click();
+  await until(() => $('#wardrobe'), 'the wardrobe');
+  button('Outfits').click();
+  $('.tile').click();
+  labelled('More').click();
+  button('Delete').click();
+  await until(() => $('.empty'), 'no outfits');
+
+  const restore = (chosen) => {
+    labelled('Menu').click();
+    const list = new DataTransfer();
+    list.items.add(chosen);
+    const input = $('#menu input[type=file]');
+    input.files = list.files;
+    input.dispatchEvent(new Event('change'));
+  };
+  restore(new File(['x'], 'x.zip'));
+  await until(() => $('#restore').textContent.includes('damaged or not a backup'), 'the refusal');
+  labelled('Close').click();
+  labelled('Back').click();
+  restore(backup);
+  await until(() => button('Restore'), 'the question');
+  yes($('#restore').textContent.includes('Of these, 1 item and 1 outfit are new'), $('#restore').textContent);
+  button('Restore').click();
+  await until(() => button('Show my clothes'), 'the end');
+  button('Show my clothes').click();
+  same(names(), ['Shirt', 'Shirt']);
+  await until(() => $$('.tile img').every((i) => i.naturalWidth), 'the pictures');
+  button('Outfits').click();
+  same([names(), $$('.board img').length], [['Office'], 2]);
+  button('Clothes').click();
 });
 
 await test('closing with photos asks first', async () => {

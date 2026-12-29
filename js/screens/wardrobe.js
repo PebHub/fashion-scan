@@ -2,7 +2,7 @@
 
 import { COLORS, SEASONS, TYPES, labelOf } from '../catalog.js';
 import { Shown } from '../pictures.js';
-import { chips, h, icon, iconButton, modal, show, topBar } from '../ui.js';
+import { chips, h, icon, iconButton, mainBar, modal, show } from '../ui.js';
 
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isInstalled = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -93,7 +93,7 @@ export function showWardrobe({ go, store }) {
   }
 
   show(h('div', { class: 'screen', id: 'wardrobe' },
-    topBar('Wardrobe', null, iconButton('menu', 'Menu', () => go('menu'))),
+    mainBar('wardrobe', go),
     isIos && !isInstalled() ? h('p', { class: 'install-hint' }, 'To install: tap Share, then “Add to Home Screen”.') : null,
     empty ? null : h('div', { class: 'search-bar' }, search, iconButton('filter', 'Filters', openFilters)),
     empty

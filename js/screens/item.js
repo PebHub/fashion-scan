@@ -24,7 +24,7 @@ export function showItem({ go, store }, { id }) {
     row('Brand', item.brand),
     row('Size', item.size),
     row('Notes', item.notes),
-    row('Outfits', outfits.map((o) => o.name).join(', ')),
+    row('Outfits', outfits.map((o) => h('button', { class: 'link', onclick: () => go('outfit', { id: o.id }) }, o.name || 'Outfit'))),
     row('Added', new Date(item.created).toLocaleDateString(undefined, { dateStyle: 'medium' })),
   ];
 

@@ -192,6 +192,10 @@ SAMPLE = """(async () => {
     const pictures = await makePictures(canvas);
     await store.addItem(fields, i === 1 ? pictures : { ...pictures, ...(await cutOut(pictures.photo)) }, i); // one stays whole
   }
+  const [jacket, dress, shoes, knitwear, trousers] = store.find();
+  const part = (item, x, y, scale, layer) => ({ itemId: item.id, x, y, scale, layer });
+  await store.saveOutfit({ name: 'Office', parts: [part(trousers, 0.45, 0.65, 0.6, 0), part(knitwear, 0.42, 0.29, 0.5, 1), part(jacket, 0.7, 0.3, 0.5, 2), part(shoes, 0.78, 0.88, 0.25, 3)] });
+  await store.saveOutfit({ name: 'A summer evening by the sea', parts: [part(dress, 0.45, 0.42, 0.8, 0)] });
   store.backend.db.close();
 })()"""
 
@@ -342,7 +346,18 @@ def screens():
             ready("add", "[...document.querySelectorAll('#add button')].some((b) => b.textContent === 'Adjust cut-out' && !b.hidden) && document.querySelector('.details-photo').naturalWidth > 0")
             browser.js("window.confirm = () => true")
             tap("[aria-label=Close]")
+            press("Outfits")
+            ready("outfits", "document.querySelectorAll('.board img').length === 5 && [...document.querySelectorAll('.board img')].every((i) => i.naturalWidth)")
+            press("Office")
+            ready("outfit", "document.querySelectorAll('#outfit .board img').length === 4 && [...document.querySelectorAll('.board img')].every((i) => i.naturalWidth)")
+            press("Clothes")
+            ready("pick", "document.querySelectorAll('#pick .tile img').length === 6 && [...document.querySelectorAll('#pick img')].every((i) => i.naturalWidth)")
+            tap("#pick [aria-label=Close]")
+            tap("[aria-label=Close]")
             tap("[aria-label=Menu]")
+            press("Back up")
+            ready("backup", "!!document.querySelector('#backup .primary')")
+            tap("[aria-label=Close]")
             ready("menu", "document.querySelector('.facts')?.textContent.includes('…') === false")
         check(not browser.errors, "\n".join(browser.errors))
     return "the screens open and fit, light and dark"

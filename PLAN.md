@@ -55,14 +55,14 @@ js/ui.js  js/pictures.js
 js/config.js       version and database name
 js/catalog.js      types, colours, seasons
 js/update.js       offline copy and updates
-js/screens/        wardrobe, camera, cutout, details, item, outfits, menu
+js/screens/        wardrobe, camera, cutout, details, item, outfits, menu, backup
 js/store.js        records, filtering
 js/segment.js      runs the model; starts js/segment-worker.js
 js/local-only.js   keeps the model's code from reporting to Google
 js/cut.js          cut-outs: finding, storing, drawing
 js/mask.js         largest shape, smoothing, brush (no dependencies)
 js/colors.js       main colours of a cut-out
-js/backup.js       export and import
+js/backup.js       export and import; js/zip.js reads and writes the file
 vendor/magictouch/ inference runtime and model
 tests/             unit, e2e, sample photos, test server
 ```
@@ -84,6 +84,10 @@ Deleting an item that is used in outfits asks first, then removes it from them.
 
 At start-up the app calls `navigator.storage.persist()` and shows in the menu whether it was
 granted. Browsers can refuse, so export is part of the first version, not an extra.
+
+A backup is a ZIP file, not compressed: `wardrobe.json` with the records, and `images/` with photos
+and masks. Restoring adds what is missing and replaces what is older than in the backup. It never
+deletes, and a damaged picture costs only its own item.
 
 ## 4. Dropbox (phase 5)
 
@@ -142,8 +146,8 @@ The UUIDs and unchanging images above are there from phase 1 so that this needs 
 | **0. Cut-out trial** (done) | One throwaway page trying both models on about 20 real garment photos | One is chosen from quality, seconds per photo and memory on your iPhone, and its licence is confirmed |
 | **1. Shell** (done) | Repository, hosting, UI helpers, store, service worker, test server | Installs on the phone, opens offline, store tests pass |
 | **2. Catalogue** (done) | Camera, import, details, grid, filters, item page; whole photos only | You can catalogue and find real clothes |
-| **3. Cut-out and colour** (built; still to do: trying it on the phone) | Chosen model in a worker, mask clean-up, brush, colour suggestion | Most trial photos need no correction; the rest can be fixed by hand |
-| **4. Outfits and backup** | Outfit editor, export, import | An export restores everything on an empty device |
+| **3. Cut-out and colour** (done) | Chosen model in a worker, mask clean-up, brush, colour suggestion | Most trial photos need no correction; the rest can be fixed by hand |
+| **4. Outfits and backup** (built; still to do: trying it on the phone) | Outfit editor, export, import | An export restores everything on an empty device |
 | **5. Dropbox** | Section 4 | pdfScan's sync scenarios, plus edits on two devices, pass |
 | **6. Type suggestion (optional)** | Try a FashionCLIP-style model; quantised image models are about 60–95 MB | Worth it only if it beats one tap on a type |
 

@@ -3,7 +3,7 @@
 
 import { mainColors } from './colors.js';
 import { boundsOf } from './mask.js';
-import { THUMB_SIDE, canvasOf, canvasToBlob, openPicture, release, scaled } from './pictures.js';
+import { THUMB_SIDE, canvasOf, canvasToBlob, openPicture, picturesOfFile, release, scaled } from './pictures.js';
 import { findGarment } from './segment.js';
 
 const WORK_SIDE = 1024;
@@ -115,15 +115,27 @@ export async function cutOut(photo) {
   }
 }
 
-/** Draws a stored garment, without its background, into the canvas [target]. */
-export async function drawCut(target, photo, mask) {
+/** The small picture for the grid, made from stored pictures; [mask] can be null. */
+export async function smallPicture(photo, mask) {
+  if (!mask) return (await picturesOfFile(photo)).thumb;
+  const small = canvasOf(1, 1);
+  try {
+    await drawCut(small, photo, mask, THUMB_SIDE);
+    return await canvasToBlob(small, 'image/png');
+  } finally {
+    release(small);
+  }
+}
+
+/** Draws a stored garment, without its background, into the canvas [target], at most [side] long. */
+export async function drawCut(target, photo, mask, side = 1600) {
   const [bitmap, small] = await Promise.all([openPicture(photo), openPicture(mask)]);
   const { width, height } = small;
   small.close();
   try {
     const alpha = await readMask(mask, width, height);
     if (!boundsOf(alpha, width)) throw new Error('The cut-out is empty');
-    drawGarment(target, bitmap, alpha, width, height, 1600);
+    drawGarment(target, bitmap, alpha, width, height, side);
   } finally {
     bitmap.close();
   }

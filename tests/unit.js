@@ -1,6 +1,7 @@
 // Checks of the app's parts, run in a browser by tests/unit.html.
 
 import { COLORS, SEASONS, TYPES } from '../js/catalog.js';
+import { backupName, makeBackup, newsIn, openBackup, restoreBackup } from '../js/backup.js';
 import { mainColors, nameOf } from '../js/colors.js';
 import { APP_VERSION } from '../js/config.js';
 import { drawCut, finishCut, openForCutting, readMask } from '../js/cut.js';
@@ -9,6 +10,7 @@ import { makePictures, picturesOfFile } from '../js/pictures.js';
 import { IdbBackend, MemoryBackend, Store } from '../js/store.js';
 import { actionSheet, chips, formatSize, h, show } from '../js/ui.js';
 import { versionNumber } from '../js/update.js';
+import { ZipReader, ZipWriter, crc32 } from '../js/zip.js';
 import { fails, report, same, test, until, yes } from './check.js';
 
 const blob = (content) => new Blob([content], { type: 'image/png' });
@@ -274,6 +276,92 @@ await test('cut-out: the mask survives storing, and the pictures are cut to the 
   const at = (x) => [...target.getContext('2d').getImageData(x, 600, 1, 1).data];
   yes(at(5)[3] === 0 && at(180)[3] === 255 && at(180)[0] > 180 && at(180)[1] < 80, `edge ${at(5)}, middle ${at(180)}`);
   same(await finishCut(opened, new Uint8ClampedArray(width * height)), null, 'nothing kept:');
+});
+
+// --- Backup ---
+
+const file = (content) => new Blob([content]);
+
+await test('zip: files come back as they were, and damage is noticed', async () => {
+  same(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const zip = new ZipWriter();
+  await zip.add('a.txt', file('hello'));
+  await zip.add('images/ü.bin', file(new Uint8Array([0, 255, 7])));
+  const packed = zip.finish();
+  const reader = await ZipReader.open(packed);
+  same([[...reader.files.keys()], [...await reader.read('images/ü.bin')]], [['a.txt', 'images/ü.bin'], [0, 255, 7]]);
+  await fails(reader.read('b'), 'b is missing in the backup');
+  const bytes = new Uint8Array(await packed.arrayBuffer());
+  bytes[36] ^= 1; // in "hello"
+  await fails((await ZipReader.open(file(bytes))).read('a.txt'), 'a.txt is damaged in the backup');
+  for (const bad of [file(''), file('hello'), packed.slice(0, packed.size - 30)]) await fails(ZipReader.open(bad), 'This file is damaged or not a backup');
+});
+
+/** A wardrobe with a cut-out shirt, whole shoes and an outfit of both. */
+async function smallWardrobe() {
+  const store = await Store.open(new MemoryBackend());
+  const { photo, thumb } = await makePictures(painted(400, 300));
+  const opened = await openForCutting(photo);
+  const cut = await finishCut(opened, Uint8ClampedArray.from({ length: 400 * 300 }, (_, i) => (i % 400 < 150 ? 255 : 0)));
+  const shirt = await store.addItem({ type: 'shirt', colors: ['red'], seasons: ['summer'], brand: 'Müller', size: 'M', notes: 'a\nb' }, { photo, mask: cut.mask, thumb: cut.thumb }, 1000);
+  const shoes = await store.addItem({ type: 'shoes' }, { photo, thumb }, 2000);
+  const outfit = await store.saveOutfit({ name: 'Work', parts: [part(shirt, 1), part(shoes)] }, 3000);
+  return { store, shirt, shoes, outfit };
+}
+const bytesOf = async (picture) => [...new Uint8Array(await picture.arrayBuffer())].join();
+
+await test('backup: restores everything into an empty wardrobe', async () => {
+  const { store, shirt, shoes, outfit } = await smallWardrobe();
+  const steps = [];
+  const packed = await makeBackup(store, (done, of) => steps.push(`${done}/${of}`));
+  same(steps, ['0/2', '1/2', '2/2']);
+  const backup = await openBackup(packed);
+  const backend = new MemoryBackend();
+  const other = await Store.open(backend);
+  same(newsIn(other, backup), { items: 2, outfits: 1 });
+  same(await restoreBackup(other, backup), { items: 2, outfits: 1, failed: 0 });
+  const again = await Store.open(backend);
+  same([again.items.get(shirt.id), again.items.get(shoes.id), again.outfits.get(outfit.id)], [shirt, shoes, outfit]);
+  for (const id of [shirt.photoId, shirt.maskId, shoes.photoId]) same(await bytesOf(await again.image(id)) === await bytesOf(await store.image(id)), true, 'the same picture:');
+  same([await sizeOf(await again.thumb(shirt.id)), await sizeOf(await again.thumb(shoes.id))], [await sizeOf(await store.thumb(shirt.id)), await sizeOf(await store.thumb(shoes.id))]);
+  same(newsIn(again, backup), { items: 0, outfits: 0 }, 'a second time:');
+});
+
+await test('backup: brings back older and deleted things, but keeps what is newer here', async () => {
+  const { store, shirt, shoes, outfit } = await smallWardrobe();
+  const backup = await openBackup(await makeBackup(store));
+  await store.updateItem(shirt.id, { brand: 'Newer' }, 5000);
+  await store.deleteItem(shoes.id, 6000);
+  same(await restoreBackup(store, backup), { items: 1, outfits: 0, failed: 0 });
+  same([store.items.get(shirt.id).brand, store.items.get(shoes.id), store.outfits.get(outfit.id).parts.length], ['Newer', shoes, 1]);
+
+  // The other way round: the backup has the newer mask, and the old one goes.
+  const { store: newer, shirt: same_ } = await smallWardrobe();
+  const old = await openBackup(await makeBackup(newer));
+  const target = await Store.open(new MemoryBackend());
+  await restoreBackup(target, old);
+  await newer.setMask(same_.id, null, blob('t'), 9000);
+  await restoreBackup(target, await openBackup(await makeBackup(newer)));
+  same([target.items.get(same_.id).maskId, await target.image(same_.maskId)], [null, null]);
+});
+
+await test('backup: a damaged picture costs only its own item, and strange files are refused', async () => {
+  const { store, shirt } = await smallWardrobe();
+  const backup = await openBackup(await makeBackup(store));
+  backup.zip.files.get(`images/${shirt.photoId}.jpg`).crc ^= 1;
+  const other = await Store.open(new MemoryBackend());
+  same(await restoreBackup(other, backup), { items: 1, outfits: 1, failed: 1 });
+  same([...other.outfits.values()][0].parts.length, 1, 'the outfit has the rest:');
+  same(await makeBackup(store, () => false), null, 'stopped:');
+
+  const packed = async (records) => {
+    const zip = new ZipWriter();
+    await zip.add('wardrobe.json', file(JSON.stringify(records)));
+    return zip.finish();
+  };
+  await fails(openBackup(await packed({ hello: 1 })), 'This file is not a FashionScan backup');
+  await fails(openBackup(await packed({ app: 'fashionscan', format: 2, items: [], outfits: [] })), 'This backup was made by a newer version. Update the app first');
+  same(backupName(new Date(2026, 0, 5)), 'fashionscan-2026-01-05.zip');
 });
 
 await test('ui: chips choose one or several', () => {

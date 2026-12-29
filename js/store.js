@@ -151,7 +151,7 @@ export class Store {
     return this.serial(async () => {
       if (!photo || !thumb) throw new Error('The picture is missing');
       const item = {
-        id: newId(), colors: [], seasons: [], brand: '', size: '', notes: '',
+        id: newId(), type: null, colors: [], seasons: [], brand: '', size: '', notes: '',
         ...clean({ type: undefined, ...fields }), created: now, modified: now, photoId: newId(), maskId: mask && newId(),
       };
       await this.commit([
@@ -185,6 +185,30 @@ export class Store {
         ...(old.maskId ? [{ store: 'images', remove: old.maskId }] : []),
       ]);
       return item;
+    });
+  }
+
+  /** Fails if [record], from a backup, is no item that can be kept. */
+  checkItem(record) {
+    if (![record.id, record.photoId, record.maskId ?? 'none'].every((id) => typeof id === 'string' && id)) throw new Error('No item');
+    if (![record.created, record.modified].every(Number.isFinite)) throw new Error('No dates');
+    const { type, colors, seasons, brand, size, notes } = record;
+    return { id: record.id, ...clean({ type, colors, seasons, brand, size, notes }), created: record.created, modified: record.modified, photoId: record.photoId, maskId: record.maskId ?? null };
+  }
+
+  /** Stores an item from a backup under its own ids, in place of the one here. */
+  restoreItem(record, { photo, mask, thumb }) {
+    return this.serial(async () => {
+      const item = this.checkItem(record);
+      const old = this.items.get(item.id);
+      const kept = [item.photoId, item.maskId];
+      await this.commit([
+        { store: 'images', put: { id: item.photoId, blob: photo } },
+        ...(item.maskId ? [{ store: 'images', put: { id: item.maskId, blob: mask } }] : []),
+        { store: 'thumbs', put: { itemId: item.id, blob: thumb } },
+        { store: 'items', put: item },
+        ...[old?.photoId, old?.maskId].filter((id) => id && !kept.includes(id)).map((id) => ({ store: 'images', remove: id })),
+      ]);
     });
   }
 
@@ -226,13 +250,27 @@ export class Store {
 
   // --- Outfits ---
 
+  /** The parts, tidied, without those of garments that are not here. */
+  cleanParts(parts) {
+    return parts.filter((p) => this.items.has(p.itemId) && [p.x, p.y, p.scale, p.layer].every(Number.isFinite))
+      .map(({ itemId, x, y, scale, layer }) => ({ itemId, x, y, scale, layer }));
+  }
+
+  /** Stores an outfit from a backup under its own id, in place of the one here. */
+  restoreOutfit({ id, name, parts, created, modified }) {
+    return this.serial(async () => {
+      if (typeof id !== 'string' || !id || !Array.isArray(parts) || ![created, modified].every(Number.isFinite)) throw new Error('No outfit');
+      await this.commit([{ store: 'outfits', put: { id, name: text(name), parts: this.cleanParts(parts), created, modified } }]);
+    });
+  }
+
   /** Adds an outfit, or replaces the one with [id]. Parts of deleted garments are left out. */
   saveOutfit({ id = null, name, parts }, now = Date.now()) {
     return this.serial(async () => {
       const outfit = {
         id: id ?? newId(),
         name: text(name),
-        parts: parts.filter((p) => this.items.has(p.itemId)).map(({ itemId, x, y, scale, layer }) => ({ itemId, x, y, scale, layer })),
+        parts: this.cleanParts(parts),
         created: id ? this.need('outfits', id).created : now,
         modified: now,
       };

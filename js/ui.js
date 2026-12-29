@@ -30,6 +30,12 @@ const ICONS = {
   filter: '<path d="M4 7h16M7 12h10M10 17h4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/>',
   cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 7.6L20 17M8.5 16.4L20 7"/>',
+  smaller: '<circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21M8 11h6"/>',
+  larger: '<circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21M8 11h6M11 8v6"/>',
+  toFront: '<path d="M12 20V9M7 13l5-5 5 5M5 4h14"/>',
+  toBack: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  save: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  restore: '<path d="M12 15V4M7 8l5-5 5 5M5 14v6h14v-6"/>',
   undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   update: '<path d="M20 12a8 8 0 01-14.3 4.9M4 12A8 8 0 0118.3 7.1M18 3v4.5h-4.5M6 21v-4.5h4.5"/>',
@@ -47,6 +53,14 @@ export const iconButton = (name, label, onClick) =>
 /** The bar at the top of a screen. [left] and [right] are buttons, or null. */
 export const topBar = (title, left = null, right = null) =>
   h('header', { class: 'bar' }, left ?? h('span', { class: 'bar-spacer' }), h('h1', {}, title), right ?? h('span', { class: 'bar-spacer' }));
+
+/** The bar of the two main screens, which leads from one to the other and to the menu. */
+export const mainBar = (current, go) => {
+  const tab = (name, label) => h('button', { type: 'button', class: 'tab', 'aria-current': current === name ? 'page' : null, onclick: () => current !== name && go(name) }, label);
+  return h('header', { class: 'bar' }, h('span', { class: 'bar-spacer' }),
+    h('nav', { class: 'tabs' }, tab('wardrobe', 'Clothes'), tab('outfits', 'Outfits')),
+    iconButton('menu', 'Menu', () => go('menu')));
+};
 
 /** A dot in the colour of [color], one of COLORS. */
 export function swatch(color) {
